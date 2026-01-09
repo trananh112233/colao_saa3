@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SAA</title>
+</head>
+<body>
+    <div style="padding: 10px;">
+        <pre style="white-space: pre-wrap; font-family: inherit; font-size:larger;">
+            <h3>VPC:</h3>
+                * CIDR Block: định nghĩa dải IP cho VPC, thường dùng 10.0.0/16 hoặc 172.31.0.0/16
+                * Subnet: 1 phần nhỏ trong VPC, được đặt trong 1 Availability Zone.
+                    - Có 2 loại Subnet:
+                        + Public subnet: có route đến Internet Gateway
+                        + Private subnet: Không được phép ra internet trực tiếp(Nếu muốn ra internet phải dùng NAT Gateway)
+                * Route Table:
+                    Điều khiển traffic đi về đâu
+                * Internet Gateway(IGW):
+                    Cho phép Ec2 có public IP <-> Internet
+                    Nếu subnet không có route với IGW -> không thể public
+                * NAT Gateway
+                    Private subnet muốn đi ra Internet(cập nhật patch, gọi API ) -> dùng NAT
+                    + NAT chỉ dùng cho outbound, không có inbound
+                    + NAT phải nằm trong public subnet vì nó cần IGW
+                * Security Group
+                    ・Firewall stateful
+                    ・Return traffic tự động cho phép
+                    ・Chỉ áp dụng cho EC2 Level
+                    ・Chỉ có Allow, không có Deny
+                    ・Gắn trực tiếp vào ENI(Network Interface)
+                    ・SG dùng để cho phép/an ninh chi tiết
+                * NACL(Network ACL)
+                    ・Firewal Stateless
+                    ・Return traffic không tự động Allow
+                    ・ÁP dụng cho cả subnet
+                    ・Có cả Allow và Deny
+                    ・Dùng để Block IP cụ thể(SG không làm được)
+                * VPC Endpoint:
+                    ・Dùng để kết nối từ private subnet -> AWS Service mà không cần internet
+                    - Gateway Endpoint(s3, DynamoDB)
+                        Rẻ, đơn giản, ROute trong Route Table
+                    - Interface Endpoint(AWS PrivateLink)
+                        + Tạo ENI trong VPC
+                        + Truy cập dịch vụ của AWS hoặc các SaaS Vendors
+                        + Tính phí theo ENI
+                * VPC Peering:
+                    ・kết nối 2 VPC với nhau
+                    ・Không hỗ trợ transitive routing (VPC A->VPC B->VPC C -> C không thể đi tới A)
+                    ・Chủ yếu dành cho nhóm nhỏ (2 vpc)
+                * Transit Gateway:
+                    ・Dùng để kết nối nhiều VPC và on-premise
+                    ・Hỗ trợ transitive routing
+                    ・Quy mô lớn, enterprise
+                * VPC Flow logs:
+                    Ghi lại traffic vào VPC/Subnet/ENI
+                    Không ghi: DNS queries, Metadata traffic, DHCP traffic.
+                * Hybrid Networking:
+                    ・VPN connection(Site-to-Site VPN): kết nối mạng on-premise với VPC đi qua internet
+                    ・Direct Connect(DX): Kết nối mạng on-premise với VPC mà không đi qua internet công cộng
+                    ・kết hợp DX + VPN = High Availability
+                    DX nhanh nhưng không đi Internet
+                    VPN đi internet -> chậm và dễ mất kết nối
+            <h3>EC2:</h3>
+                * EC2:
+                    ・máy chủ ảo chạy trong VPC
+                    ・người dùng kiểm soát: OS, CPU/RAM, Network, Storage, Security(SG, IAM Role)
+                * EC2 Instance Types:
+                    ・t/t3/t4g  : Burst, web nhỏ
+                    ・m/m6i     : General Purpose (đa năng)
+                    ・c/c6i     : CPU-intensive(tiêu tốn nhiều CPU)
+                    ・r/r6i     : Memory Intensive(tiêu tốn nhiều bộ nhớ)
+                    ・i         : IOPS cao(DB, cache), I/O optimized, High Storage / Throughput
+                    ・g/p       : GPU, ML, rendering
+                    ・c6gn      : network optimized, dùng AWS Nitro, throughput mạng cao, low-latency networking.
+                    Keyword trong đề: high CPU->c, memory heavy -> r, general workload->m
+
+                * AMI(Amazon Machine Image):
+                    AMI = template để launch EC2
+                    AMI gồm: OS, Software, Config
+                    AMI là region-traffic(tùy thuộc vào từng vùng)
+                    có thể copy AMI sang region khác
+                * EC2 User Data:
+                    Script chạy lúc instance boot lần đầu
+                    Dùng để: Cài apache, Pull code, Init Config
+                    ・Chạy 1 lần duy nhất trừ khi reboot đặc biệt.
+                * EC2 Metadata(IPv6 アドレス: 169.254.169.254)
+                    ・Dùng để lấy:
+                        + Instance ID
+                        + IAM Role credentials
+                        + Public IP
+                    Credentials lấy từ metadata là temporary STS credentials
+                * Pricing Models(Trọng tâm ra thi nhiều):
+                    ・On-Demand:
+                        + Trả theo giờ/giây(không thanh toán trước)
+                        + Linh hoạt
+                        + Giá cao
+                        Dùng khi:   - workload không dự đoán được
+                                    - Ứng dụng ngắn hạn, thử nghiệm, POC
+                                    - chưa biết rõ nhu cầu tài nguyên
+                                    - Dev/Test environment
+                        key word: short-term, unpredictable workload, no upfront payment, test/dev
+
+                    ・Reserved Instance:
+                        + Standard RI: Rẻ, không linh hoạt
+                        + Convertible RI: Đắt hơn standard, đổi loại instance được
+                        + Commit 1 hoặc 3 năm
+                        + Giảm 30%-70%
+                        + Payment Options: ALl Upfront(rẻ nhất, trả toàn bộ trước), Partial Upfront(trả trước 1 phần), No Upfront.
+
+                        Dùng cho :  - workload ổn định và dài hạn.
+                                    - Database, backend server chạy 24/7
+                        key word: steady-state workload(công việc ổn định), long-term(thời gian dài), predictable usage(dự đoán được)
+                        RI chỉ áp dụng cho EC2 (không áp dụng cho Lambda, Fargate…)
+                    
+                    ・Savings Plan:
+                        + Commit 1 hoặc 3 năm
+                        + Giảm 30%-70%
+                        + Cam kết chi tiêu $/giờ trong 1 hoặc 3 năm.
+                        + Linh hoạt hơn Reserved Instance
+                        + Compute Savings Plan: Linh hoạt nhất (EC2, Fargate, Lambda)
+                        + EC2 Instance Savings Plan (Gắn với instance family)
+                        + Database Savings Plan: ÁP dụng cho các dịch vụ database quản lý như: Aurora, RDS, DynamoDB,ElasticCachev.v
+                        key word: cost optimization(tối ưu hóa chi phí), flexible usage(linh hoạt), EC2 + Lambda
+                        lambda + tiết kiệm chi phí -> Savings Plan
+
+                    ・Spot Instance
+                        + Rẻ nhất(giảm tới 90%)
+                        + Có thể bị terminate bất kỳ lúc nào.
+                        Batch jon, fault-tolerant(chịu lỗi), stateless(không lưu trạng thái), CI/CD
+                        Không dùng cho hệ thống quan trọng (critial system)
+                        key word: fault-tolerant, interruptible(có thể bị gián đoạn), cost-sensitive, batch processing
+                    
+                    ・ Dedicated Instance:
+                        + Phần cứng riêng không share ai cả.
+                        + Compliance(tuân thủ) / license(giấy phép)
+                        + AWS vẫn kiểm soát host
+                        Dùng khi:   - Workload cần tách biệt vật lý
+                                    - không yêu cầu kiểm soát phần cứng
+                                    - không có license(giấy phép) phưc tạp
+                        keyword: dedicated hardware, isolation, compliance
+                    ・Dedicated Host
+                        + Thuê cả server vật lý
+                        + Toàn quyền kiểm soát host
+                        + Biết rõ: số socket, core, thread
+                        + Mang license riêng(BYOL)
+                        Dùng khi:   - giấy phép theo core/ socket
+                                    - Audit yêu cầu biết physical host
+                                    - enterprise workload(khối lượng công việc cao)
+                        keyword: BYOL, per-core licensing(cấp phép theo từng lõi), regulatory compliance(tuân thủ quy định), physical server
+                        Nếu đề nhắc LICENSE → 90% là Dedicated Host
+                * EBS(Elastic Block Storage)
+                    + Persistent Storage(lưu trữ lâu dài)
+                    + Dữ liệu không mất khi stop instance
+                    + Snapshot lưu trên s3
+                    - Types:    + gp3(general)
+                                + io1/io2(IOPS cao)
+                                + st1/ sc1(throughput: thông lượng cao)
+                * Instance Store:
+                    - Ephemeral(không lâu)
+                    - mất dữ liệu khi stop/terminate
+                    Chỉ dùng cho cache tạm
+                * Placement Groups
+                    ・Cluster:
+                        - Ec2 gần nhau
+                        - low-latency độ trễ thấp
+                        - 1 AZ
+                        - Rủi ro cao
+                    ・Spread:
+                        - Mỗi instance khác hardware
+                        - Giảm rủi ro
+                        - Max 7 instances / AZ
+                    ・Partition
+                        - Hệ thống phân tán lớn (Large distributed system)
+                        - Hadoop, Kafka
+                * EC2 Lifecycle:
+                    - Pending -> Running -> Stopping -> Stopped -> Terminated
+                    Stop -> EBS còn
+                    Terminated -> EBS mất(trừ root volume keep)
+                Khi nào chọn EC2:   - cấp toàn quyền OS
+                                    - cần custom networking
+                                    - không phù hợp serverless
+                                    - workload dài hạn, ổn định
+                * TÓm tắt EC2
+                    - EC2 dùng IAM Role
+                    - Pricing model -> đọc keyword
+                    - EBS != Instance Store
+                    - User Data chạy 1 lần
+                    - Spot rẻ nhưng dễ chết
+                    - Metadata = STS credentials
+            <h3>Auto Scaling Group (ASG):</h3>
+                * Auto Scaling Group (ASG)
+                    - Tự động scale in / scale out
+                    - Thay thế instance bị lỗi
+                    - đảm bảo high Availability
+                    - Tối ưu chi phí
+                    ASG có thể trải trên nhiều AZ(best practice)
+
+                    - Thành phần chính ASG:
+                        - Launch Template(chạy mẫu)
+                        - Min(tối thiêu) / desired(mong muốn) / Max capacity(tối đa)
+                        - Scaling Policy
+                        - Health check
+                    - Launch template
+                        - AMI
+                        - Instance Types
+                        - Security Group
+                        - User Data
+                        - IAM Role
+                    - ASG Capacity(Dung lượng)
+                        - Min: số instance tối thiểu
+                        - Desired: Số instance ASG cố giữ
+                        - Max: số instance tối đa
+                * Health Check:
+                    - EC2 Health Check:
+                        + Kiểm tra instance có running không.
+                    - ELB Health Check:
+                        + Kiểm tra app-level(HTTP-200)
+                    ASG + ALB -> nên dùng ELB health check.
+                * Scaling Policies:
+                    - Target Tracking
+                        + Giữ CPU ~60%
+                        + Dễ setup
+                    - Step Scaling:
+                        + Scale theo từng mức.
+                    - Scheduled Scaling:
+                        + Scale theo thời gian(9h sáng scale out)
+                * Cooldown Period:
+                    - Thời gian chờ của các lần scaling.
+                    - Tránh scale liên tục.
+                    Target tracking tự xử lý cooldown.
+                * Termination Policies:
+                    Xác định instance nào bị terminate khi scale in.
+                    Mặc định:   + AZ nhiều instance nhất.
+                                + instance mới nhất.
+                * ASG + Load Balancer:
+                    - ASG đăng ký instance vào ALB target group.
+                    - ALG health check quyết định instance healthy.
+                    EC2 không healthy -> ASG terminate and replace.
+                * ASG + Spot Instances:
+                    - Dùng Mixed Instance policy.
+                    - kết hợp On-demand + spot.
+                    - Giảm chi phí đáng kể.
+                    Dùng cho fault-tolerant workloads
+                * ASG Lifecycle Hooks:
+                    Cho phép chạy custom logic.
+                    - trước khi instance vào service.
+                    - trước khi terminate.
+                Key work Khi chọn ASG:  + Automatically scale
+                                        + Handle traffic spikes(lưu lượng tăng đột biến)
+                                        + High availability(sẵn sàng cao)
+                                        + Replace unhealthy instances(thay thế những instance không healthy)
+                                        + Cost-effective scaling(tiết kiệm chi phí khi mở rộng)
+                Tóm tắt ASG:    - ASG trải nhiều AZ
+                                - Launch Template (không phải Launch Config)
+                                - Target Tracking = best default
+                                - ELB health check tốt hơn EC2.
+                                - ASG replace instance tự động
+                                - Mixed instances = tiết kiệm chi phí
+
+            <h3>Elastic Load Balancer(ELB):</h3>
+                * Elastic Load Balancer(ELB)
+                    Tổng quan:
+                        - Phân phối traffic đến nhiều target (EC2, EC2, Lambda, IP)
+                        - Tăng High Availability
+                        - Tự động scale.
+                        - Hoạt động multi-AZ.
+                    ELB không giúp tăng hiệu năng 1 instance, chỉ giúp chia tải.
+
+                    3 loại Load Balancer cần nhớ:
+                        - ALB : layer 7(L7) , giao thức HTTP / HTTPS , usecase web app, API
+                        - NLB : layer(L4) , giao thức TCP / UDP / TLS , use case: hiệu năng cao.
+                        - CLB : layer(L4 / L7), giao thức HTTP / HTTPS / TCP, use case: Legacy 
+                        CLB = cũ, chỉ chọn khi nói về Legacy System
+                * Application Load Balancer(ALB):
+                    - Đặc điểm:
+                        + Layer 7 (HTTP / HTTPS)
+                        + Path-based routing(đinh tuyến dựa trên đường dẫn)
+                        + Host-based routing(định tuyến dựa trên máy chủ)
+                        + Hỗ trợ: EC2 , ECS, Lambda, IP access
+                        + WebSocket, HTTP/2.
+                    ví dụ: /api/* -> Target Group A , /image/* -> Target Group B
+
+                    - Health check:
+                        + Kiểm tra HTTP status code(200)
+                        + Nếu fail -> ASG terminate instance.
+
+                    - ALB- Authentication:
+                        + Cognito
+                        + OOIDC(Google, Facebook, etc..)
+                        👉 Không cần viết auth code trong app 
+                        👉 Rất hay ra câu “reduce application complexity”
+
+                * Network Load Balancer(NLB):
+                    - Đặc điểm:
+                        + Layer 4(TCP / UDP)
+                        + Ultra-low latency
+                        + Milions of requests/sec
+                        + Static IP hoặc Elastic IP
+                        + Preserve source IP(bảo tồn nguồn IP)
+                    - Use Case:
+                        + Game server
+                        + VoIP
+                        + Financial System(Hệ thống tài chính)
+                        + Legancy protocol(Giao thức cũ)
+                * So sánh ALB vs NLB:
+                    | Tiêu chí  | ALB          | NLB              |
+                    | --------- | -----------  | ---------------- |
+                    | Layer     | 7            | 4                |
+                    | Routing   | Path / Host  | ❌               |
+                    | Giao thức | HTTP/HTTPS   | TCP/UDP          |
+                    | Static IP | ❌           | ✅                |
+                    | Source IP | ❌           | ✅                |
+                    | Lambda    | ✅           | ❌                |
+                    | Use case  | Web/API      | High performance |
+                
+                * CLassic Load Balancer(CLB):
+                    - Thế hệ cũ
+                    - Ít Feature
+                    - Chỉ dùng khi đề nói:
+                        + Legacy application
+                        + already using CLB
+                
+                * Target Group:
+                    - Target có thể là:
+                        + EC2
+                        + ECS task
+                        + Lambda
+                        + IP address
+                    - Health check nằm ở Target Group
+                * Cross-Zone Load Balancing:
+                    | LB  | Mặc định   |
+                    | --- | ---------- |
+                    | ALB | ✅ Enabled  |
+                    | NLB | ❌ Disabled |
+                    | CLB | ❌ Disabled |
+                📌 Cross-zone giúp phân phối traffic đều giữa AZ.
+
+                * SSL / HTTPS:
+                    - SSL termination tại Load Balancer.
+                    - Certificate: AWS Cerificate Manager(ACM)
+                    - App phía sau chạy HTTP -> OK
+                    👉 “Offload SSL from EC2”(tắt SSL khỏi EC2) = dùng ALB/NLB
+
+                * Sticky Session:
+                    - Chỉ có ở ALB.
+                    - Dùng cookie
+                    - Use case: session-based app.
+                    ⚠️ Không tốt cho scale lớn → đề hay hỏi “problematic design”(thiết kế có vấn đề)
+                * ELB + ASG(combo hay ra đề):
+                    - ELB phân traffic.
+                    - ASG scale EC2.
+                    - Health check từ ELB -> ASG replace instance
+                    👉 80% câu hỏi SAA về ELB nằm trong combo này
+
+                * Các keyword báo hiệu cho ALB / NLB trong đề:
+                    - Chọn ALB khi thấy:
+                        + HTTP / HTTPS.
+                        + REST API.
+                        + Path-based routing.(định tuyến dựa trên đường dẫn)
+                        + Authentication
+                        + Lambda target
+                    - Chọn NLB khi thấy:
+                        + TCP / UDP.
+                        + Static IP.
+                        + Ultra low latency
+                        + Preserve client IP(bảo vệ IP khách hàng)
+                🧠 Mindset đi thi : AWS luôn có dịch vụ đơn giản nhất, managed(quản lý), scalable(mở rộng) nhất cho bài toán
+
+            <h3>Amazon S3 (Theory – SAA Focus):</h3>
+                * Tổng quan S3:
+                    - Object Storage
+                    - Unlimited Storage
+                    - Highly durable: 99.99999999999%
+                    - Region-based(không thuộc AZ)
+                    - Dùng cho:
+                        + Static website
+                        + Backup
+                        + Data lake(nơi chứa nhiều kiểu dữ liệu)
+                        + Media hosting(Lưu file: ảnh, video, log, backup, tài liệu, Lưu dữ liệu ứng dụng (JSON, CSV, Parquet, Avro…), Thay thế NFS / file server truyền thống)
+                    📌 S3 ≠ file system ≠ block storage
+
+                * S3 Core Concepts
+                    - Object:
+                        + Key(tên file)
+                        + value(data)
+                        + Metadata.
+                        + Version ID.
+                    - Bucket:
+                        + tên globally unique.
+                        + Gắn với Region.
+                        + Không thể đổi region.
+
+                * S3 Consistency Model(mô hình nhất quán):
+                    - Strong Read-After-Write Consistency(Tính nhất quán cao khi đọc sau khi ghi)
+                        + luôn lấy ra được dữ liệu mới nhất
+                        + Cho cả PUT và DELETE
+                    Upload xong đọc được ngay
+
+                * S3 Storage Class:
+                    - Standard:
+                        + Truy cập thường xuyên.
+                        + High Availability
+                        + Multi-AZ by Default
+                        Use case: Web App, Mobile app, Data lake hot data
+                        📌 Keyword đề thi: frequently accessed(truy cập thường xuyên), low latency(độ trễ thấp), critical data(dữ liêu quan trọng)
+
+                    - Intelligent-Tiering:
+                        + AWS tự move object.AWS tự động chuyển tier theo access pattern
+                        + Không cần dự đoán access
+                        + Có phí monitoring nhỏ
+                        + Không cần predict access(dự đoán quyền truy cập)
+                        + Tier bên trong: Frequent, Infrequent, Archive Instant, Archive, Deep Archive
+                        + + Multi-AZ 
+                        Use case: Không rõ pattern truy cập, Data access không ổn định
+                            unpredictable access patterns(mô hình truy cập không dự đoán được), minimize cost without performance impact(giảm thiểu chi phí mà không ảnh hưởng hiệu suất)
+                        📌 Best choice khi access pattern không rõ
+
+
+
+                    - Standard-IA(Infrequent Access: truy cập không thường xuyên):
+                        + Truy cập ít.
+                        + Retrieval fee(phí truy xuất)
+                        + Không cho data cực quan trọng
+                        + Truy cập nhanh (ms)
+                        + Multi-AZ
+                        Use case: backup, DR dât, File cần truy cập nhanh nhưng hiếm.
+                        Keyword: infrequently accessed but needs rapid access(ít truy cập nhưng lúc cần thì truy cập nhanh chóng)
+
+                    - One Zone-IA:
+                        + Chỉ 1 AZ
+                        + Rẻ hơn.
+                        + Không cần HA
+                        + Không dùng cho data critical(không dùng cho dữ liệu quan trọng)
+                        Use case: Backup có thể recreate(tái tạo), Secondary copy(bản sao thứ 2)
+                        Keyword: non-critical(không quan trọng), recreatable data(dữ liệu có thể tái tạo), single AZ acceptable(chấp nhận được với 1 AZ)
+
+                    - Glacier(archive):
+                        + Glacier Instant Retrieval:
+                            Archive data
+                            Truy cập ngay lập tức(ms)
+                            Rẻ hơn IA
+                            Use case: Archive nhưng cần read nhanh, Medical images(hình ảnh y tế), legal docs(tài liệu pháp lý)
+                            Keyword: archived data with immediate access(dữ liệu lưu trữ có thể truy cập ngay lập tức)
+
+                        + Glacier Flexible Retrieval:
+                            Archive lâu dài.
+                            Restore từ minutes -> hours
+                            | Mode      | Thời gian |
+                            | --------- | --------- |
+                            | Expedited | 1–5 phút  |
+                            | Standard  | 3–5 giờ   |
+                            | Bulk      | 5–12 giờ  |
+                            Keyword: long-term archive(lưu trữ dài hạn), retrieval delay acceptable(thời gian chờ truy xuất có thể chấp nhận được)
+
+                        + Glacier Deep Archive:
+                            Rẻ nhất.
+                            Restore 12-48 giờ
+                            Lưu nhiều năm
+                            Use case: Compliance(tuân thủ), Audit(kiểm toán), Legal retention(lưu trữ hợp pháp)
+                            Keyword: lowest cost, rarely accessed(ít được sử dụng), long-term retention(lưu trữ lâu dài)
+
+                        + Archive data(lưu trữ dữ liệu)
+
+                        | Class                | Access time     |
+                        | -------------------- | --------------- |
+                        | Glacier Instant      | milliseconds    |
+                        | Glacier Flexible     | minutes – hours |
+                        | Glacier Deep Archive | 12–48h          |
+                        📌 Archive = Glacier
+
+                    - Express One Zone:
+                        + performance cực cao(ms)
+                        + Chỉ 1 AZ
+                        + dùng cho big data / ML
+                        Keyword: ultra-low latency, single AZ, high throughput
+
+                    - Khi nào dùng storage class nào:
+                        | Use case                              | Chọn                 |
+                        | -------------------------             | -------------------- |
+                        | Không biết access pattern             | Intelligent-Tiering  |
+                        | Backup ít truy cập                    | Standard-IA          |
+                        | Compliance archive(lưu trữ tuân thủ)  | Glacier Deep Archive |
+                        | Rẻ + không cần HA                     | One Zone-IA          |
+                        | ---------------------------           | -------------------  |
+                        | Truy cập thường xuyên                 | Standard             |
+                        | Không rõ access pattern               | Intelligent-Tiering  |
+                        | Ít truy cập nhưng cần nhanh           | Standard-IA          |
+                        | Backup không quan trọng               | One Zone-IA          |
+                        | Archive, truy cập ngay                | Glacier Instant      |
+                        | Archive, chờ được                     | Glacier Flexible     |
+                        | Rẻ nhất, giữ lâu                      | Deep Archive         |
+                        | Latency cực thấp                      | Express One Zone     |
+
+
+                * S3 Encryption:
+                    cơ chế mã hóa dữ liệu để bảo vệ object lưu trong s3, đảm bảo:
+                        + Confidentiality(bảo mật): người không có quyền không đọc được dữ liệu
+                        + Compliance(tuân thủ): đáp ứng các tiêu chuẩn bảo mật(PCI-DSS, HIPAA, GDPR, ...)
+                    hỗ trợ 2 thời điểm mã hóa chính:
+                        + Encryption At Rest: khi dữ liệu được lưu trữ. (99% câu hỏi tập trung)
+                        + Encryption in Transit: khi dữ liêu truyền qua mạng
+
+                    SSE-S3(Server-side encryption with S3 Managed Keys):
+                        + AWS tự tạo và quản lý key.
+                        + S3 mã hóa object bằng AES-256.
+                        + Hoàn toàn transparent(minh bạch) với user
+                        ưu điểm:
+                            + đơn giản nhất.
+                            + không cần cấu hình KMS.
+                            + Không audit được key usage(không kiểm soát được cách sử dụng chính)
+                        Use case:    + không có yêu cầu quản lý key phức tạp.
+                                    + Muốn bảo mật cơ bản, nhanh gọn.
+                        keyword: + "AES-256"
+                                + "AWS managers encryption keys"
+                                + "No additional cost"
+
+                    SSE-KMS(Server-Side Encryption with KMS):
+                        + AWS KMS quản lý key(AWS-managed hoặc Customer-managed CMK)
+                        + S3 gọi KMS để mã hóa/decrypt data key
+                        Ưu điểm:
+                            + Audit(kiểm soát) được qua CloudTrail
+                            + có thể rotate key(đổi key)
+                            + Fine-grained permission(quyền hạn chi tiết)(IAM + KMS)
+                        Nhược điểm:
+                            + Có chi phí KMS.
+                            + Có giới hạn request KMS(trick question)
+                        Use Case:
+                            + Compliance(tuân thủ) cao
+                            + Cần audit, kiểm soát key
+                        keyword:
+                            + KMS.
+                            + Customer managed key (CMK)
+                            + Audit / CloudTrail
+                            + Additional cost
+
+                    SSE-C(Server-Side Encryption with Customer-provided Keys):
+                        - Customer tự tạo và giữ key.
+                        - Gửi key cùng mỗi request(HTTPS bắt buộc)
+                        - AWS không lưu key.
+                        Đặc điểm:
+                            + AWS không thể decrypt nếu không có key.
+                            + Không tích hợp KMS.
+                            + Khó quản lý, ít dùng thực tế.
+                        Hạn chế lớn:
+                            + Không dùng được với: S3 Lifecycle, Replication, Cloudtrail Events.
+                        Keyword:
+                            + Customer provides the encryption key.
+                            + AWS does NOT store the key.
+
+                    CSE(Client-Side ENcryption):
+                        - Mã hóa dữ liệu trước khi upload.
+                        - AWS chỉ lưu ciphertext(văn bản mã hóa)
+                        - Có thể dùng: AWS Encryption SDK, KMS + client.
+                        Ưu điểm:
+                            + AWS hoàn toàn không biết dữ liệu.
+                            + Mức bảo mật cao nhất.
+                        Nhược điểm:
+                            + Phức tạp.
+                            + Tự quản lý key + logic mã hóa.
+                        Keyword: 
+                            + Encrypt data before uploading S3.
+                            + AWS never sees plaintext data(không thể thấy dữ liệu thuần túy)
+
+                    Default Encryption & Bucket Policy:
+                        Default Encryption:
+                            + Có thể bật mã hóa mặc định cho bucket
+                            + Áp dụng cho mọi object upload sau đó
+                        vd: Default = SSE-S3, Default = SSE-KMS(chỉ định CMK)
+                        Enforce Encryption bằng Bucket Policy
+                            + Chặn upload nếu không có encryption header.
+                        Keyword: 
+                            Ensure all objects uploaded are encrypted(Đảm bảo tất cả các đối tượng được tải lên đều được mã hóa)
+                            -> Enable Default Encryption + Bucket Policy
+
+                    - Server-Side Encryption:
+                        | Loại    | Key               |
+                        | ------- | ----------------- |
+                        | SSE-S3  | AWS managed       |
+                        | SSE-KMS | KMS               |
+                        | SSE-C   | Customer provided |
+                        📌 SSE-KMS = audit + IAM + CloudTrail
+
+                    - Client-Side Encryption:
+                        + Encrypt trước khi upload.
+                        + AWS không quản lý key.
+
+                * S3 Security:
+                    - Block Public Access:
+                        + Mặc định ON.
+                        + Chặn public ACL & Policy
+                        📌 Nhiều câu “file public được dù policy cho phép?” → Block Public Access chặn
+                    - Access Control:
+                        + IAM (user/role)
+                        + Bucket Policy(JSON)
+                        + ACL(legacy)
+                        👉 Best practice: IAM + Bucket Policy
+                * S3 Versioning:
+                        + Enable per bucket.
+                        + Không thể disable(chỉ suspend(đình chỉ))
+                        + Delete = tạo delete maker
+
+                * S3 Lifecycle Rules:
+                    - Transition storage class(chuyển đổi lớp lưu trữ)
+                    - Expire object(hạn object)
+                    - clean old version
+
+                * S3 Replication(sao chép)
+                    - Cross-Region / Same-Region
+                    - Cần:  + Versioning ON
+                            + IAM Role.
+                    📌 Dùng cho: DR, Compliance
+
+                * Static Website Hosting:
+                    - Chỉ hỗ trợ HTTP.
+                    - Muốn HTTPS -> CloudFront.
+
+                * S3 vs EBS vs EFS (bắt buộc nhớ)
+                | Tiêu chí  | S3             | EBS    | EFS       |
+                | --------- | -------------- | ------ | --------- |
+                | Type      | Object         | Block  | File      |
+                | AZ        | Region         | 1 AZ   | Multi-AZ  |
+                | EC2 mount | ❌             | ✅    | ✅        |
+                | Use case  | Static, backup | OS, DB | Shared FS |
+
+
+            <h3>Amazon EBS:</h3>
+                * Bản chất:
+                    - Block store
+                    - Dùng cho 1 EC2 instance
+                    - Gắn vào 1 AZ
+                    - Dùng làm:
+                        + OS volume
+                        + Database
+                        + Application data
+                📌 EBS ≠ shared storage
+                * EBS Volume Types:
+                    | Type | Use case                                       |
+                    | ---- | ---------------------------                    |
+                    | gp3  | General purpose (default)                      |
+                    | io2  | Mission-critical DB(cơ sở dữ liệu quan trọng)  |
+                    | st1  | Throughput-heavy(thông lượng lớn) (big data)   |
+                    | sc1  | Cold data(archive lưu trữ data)                |
+                    📌 gp3: + 
+                            +default, rẻ hơn gp2, tách IOPS khỏi size.
+                            + tăng IOPS khả năng
+                * EBS Snapshots:
+                    - Incremental
+                    - lưu trên S3
+                    - có thể:
+                        + Restore sang AZ khác
+                        + Copy sang region khác
+                
+                * EBS Encryption
+                    - ENcrypt at rest.
+                    - Encrypt in transit
+                    - Encrypt snapshot
+                📌 KMS-managed keys
+
+                * EBS Performance:
+                    - IOPS phụ thuộc:
+                        + Volume TYpe.
+                        + Volume size(gp2)
+                    - ECS có EBS-optimized
+
+                * Khi nào chọn EBS:
+                    - Database trên EC2.
+                    - Boot Volume
+                    - Low latency, random I/O
+                    - Data chỉ cần cho 1 instance.
+
+            <h3>Amazon EFS:</h3>
+                * Bản chất:
+                    - File storage(NFS)
+                    - Mount vào nhiều EC2.
+                    - Multi-AZ
+                    - Fully managed
+                📌 EFS = shared file system
+                
+                * EFS Performance Modes:
+                    | Mode            | Khi dùng     |
+                    | --------------- | ------------ |
+                    | General Purpose | Latency thấp |
+                    | Max I/O         | Scale lớn    |
+
+                * EFS store class:
+                    | Class             | Mục đích              |
+                    | ----------------- | --------------------- |
+                    | Standard          | Truy cập thường xuyên |
+                    | Infrequent Access | Truy cập ít           |
+
+                * EFS Security:
+                    - IAM(control access)
+                    - Security Group
+                    - Encryption at rest & in Transit
+
+                * Khi nào chọn EFS:
+                    - Shared file system.
+                    - Web server dùng chung file
+                    - Container(ECS/EKS)
+                    - Lift-and-shift app cần POSIX FS
+
+                * EBS vs EFS vs S3
+                | Tiêu chí     | EBS    | EFS    | S3     |
+                | ------------ | -----  | ----   | ------ |
+                | Storage type | Block  | File   | Object |
+                | Multi-AZ     | ❌     | ✅    | Region |
+                | Shared       | ❌     | ✅    | ❌      |
+                | EC2 mount    | ✅     | ✅    | ❌      |
+                | Database     | ✅     | ❌    | ❌      |
+                | Static site  | ❌     | ❌    | ✅      |
+
+            
+            <h3>Amazon RDS:</h3>
+                - Managed relational database
+                - AWS quản lý:
+                    + OS patching
+                    + Backup
+                    + monitoring
+                - Customer quản lý:
+                    + Schema
+                    + Data
+                    + Query
+                📌 RDS ≠ EC2 database
+                - Engine hỗ trợ: MySQL, PostgreSQL, MariaDB, Oracle, SQL Server.
+
+            <h3>RDS High Availability – Multi-AZ</h3>
+                - Multiple-AZ:
+                    + Sync replication
+                    + 1 primary + 1 standby
+                    + Auto failover
+                    + standby không dùng để read
+                📌 Keyword trong đề:
+                    + HA
+                    + DR
+                    + failover
+                    + Production database
+            
+            <h3>RDS Read Replica(Scale Read)</h3>
+                - Async replication
+                - Dùng cho:
+                    + Read scaling
+                    + Analytics
+                - Có thể promote thành standalone DB.
+                📌 Không dùng cho HA
+
+            <h3>Backup & Recovery</h3>
+                | Loại             | Đặc điểm        |
+                | ---------------- | --------------- |
+                | Automated Backup | PITR, 1–35 ngày |
+                | Manual Snapshot  | Không tự xóa    |
+                📌 Snapshot có thể copy region → DR.
+
+            <h3>RDS Storage & Scaling</h3>
+                - Vertical scaling:
+                    + Change instance type
+                - Storage:
+                    + gp3/io1/io2
+                - không auto scale write
+
+            <h3>RDS Security</h3>
+                - IAM authentication (MYSQL / Postgres)
+                - Encryption:
+                    + At rest (KMS)
+                    + In transit(SSL)
+                - Security Group + Subnet Group
+
+            Khi nào chọn RDS (đi thi):
+                - Relational DB
+                - ACID
+                - Không cần custom OS
+                - Muốn Managed Service
+
+            <h3>Amazon Aurora</h3>
+                - AWS-built relation DB.
+                - Compatible(tương thích):
+                    + MYSQL
+                    + PostgreSQL
+                - Cloud-native
+
+            <h3>Aurora Architecture</h3>
+                - Storage:
+                    + 6 copies.
+                    + 3 AZ
+                - Self-healing
+                - Decouple compute & storage
+                📌 High durability & availability mặc định.
+
+            <h3>Aurora Replicas</h3>
+                - Up to 15 Replicas
+                - Low Latency
+                - Replica có thể failover thành primary
+                📌 Khác RDS read replica.
+
+            <h3>Aurora Scaling</h3>
+                - Aurora Auto Scaling(read replicas)
+                - Aurora Serverless:
+                    + Auto scale compute
+                    + Pay per use
+                📌 Keyword: unpredictable(không dự đoán được) workload.
+
+            <h3>Aurora vs RDS (bảng sống còn)</h3>
+            | Tiêu chí    | RDS               | Aurora   |
+            | ----------- | ----------------- | -------- |
+            | HA          | Multi-AZ optional | Built-in |
+            | Replicas    | ≤5                | ≤15      |
+            | Performance | Tốt               | Rất cao  |
+            | Cost        | Rẻ hơn            | Đắt hơn  |
+            | Serverless  | ❌                 | ✅        |
+
+            🧠 Keywords
+            | Keyword                | Chọn                    |
+            | ---------------------- | ----------------------- |
+            | High availability      | RDS Multi-AZ            |
+            | Read scaling           | Read Replica            |
+            | Cloud-native DB        | Aurora                  |
+            | Unpredictable workload | Aurora Serverless       |
+            | DR cross-region        | Snapshot / Read Replica |
+
+
+
+
+
+
+
+
+
+
+
+
+
+        </pre> 
+    </div>
+</body>
+</html>
